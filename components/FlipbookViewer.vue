@@ -1,5 +1,13 @@
 <template>
-  <div class="flipbook-wrapper" :class="{ maximized: isMaximized }" ref="wrapperRef">
+  <div
+    class="flipbook-wrapper"
+    :class="{ maximized: isMaximized }"
+    ref="wrapperRef"
+    @mousemove.capture="showControlsTemporarily"
+    @mousedown.capture="showControlsTemporarily"
+    @touchstart.capture="showControlsTemporarily"
+    @wheel.capture="showControlsTemporarily"
+  >
     <!-- Background Music -->
     <audio ref="audioRef" :src="`${base}wedding-music.mp3`" loop preload="auto"></audio>
 
@@ -7,8 +15,27 @@
       Loading your flipbook...
     </div>
 
-    <div v-else class="book-container">
-      <div id="flipbook" ref="bookRef" :style="{ transform: bookTransform }">
+    <div
+      v-else
+      class="book-container"
+      ref="bookContainerRef"
+      :class="{ 'is-zoomed': zoomLevel > 1, 'is-panning': isPanning }"
+      @wheel.prevent="handleWheel"
+      @dblclick="handleDoubleClick"
+      @mousedown.capture="handleMouseDownCapture"
+      @mousemove.capture="handleMouseMoveCapture"
+      @mouseup.capture="handleMouseUpCapture"
+      @touchstart.capture="handleTouchStartCapture"
+      @touchmove.capture="handleTouchMoveCapture"
+      @touchend.capture="handleTouchEndCapture"
+      @touchcancel.capture="handleTouchEndCapture"
+    >
+      <div
+        class="book-zoom-layer"
+        :class="{ 'no-transition': isPanning || isPinching }"
+        :style="{ transform: zoomTransform }"
+      >
+        <div id="flipbook" ref="bookRef" :style="{ transform: bookTransform }">
         <!-- Front Cover Outer -->
         <div class="page" data-density="hard">
           <div class="page-content">
@@ -40,7 +67,7 @@
         </div>
 
         <!-- Inner Pages (Dynamic) -->
-        <div class="page" data-density="hard" v-for="(pageUrl, idx) in bookData.pages" :key="pageUrl">
+        <div class="page" data-density="soft" v-for="(pageUrl, idx) in bookData.pages" :key="pageUrl">
           <div class="page-content">
             <img 
               :src="pageUrl" 
@@ -81,11 +108,18 @@
             <span v-else>Back Cover</span>
           </div>
         </div>
+        </div>
       </div>
     </div>
 
     <!-- Controls -->
-    <div class="controls-container glass-panel">
+    <div
+      class="controls-container glass-panel"
+      :class="{ 'controls-hidden': !controlsVisible }"
+      @mouseenter="handleControlsMouseEnter"
+      @mouseleave="handleControlsMouseLeave"
+      @click="showControlsTemporarily"
+    >
       <!-- <button @click="goToFirst" title="First Page" class="control-btn">
         <IconFirst />
       </button> -->
@@ -110,6 +144,36 @@
       </button> -->
       
       <div class="divider"></div>
+
+      <button
+        @click="zoomOut"
+        :disabled="zoomLevel <= MIN_ZOOM"
+        title="Zoom Out (-)"
+        class="control-btn"
+      >
+        <IconZoomOut />
+      </button>
+
+      <button
+        @click="resetZoom"
+        :disabled="zoomLevel <= MIN_ZOOM"
+        title="Reset Zoom (100%)"
+        class="zoom-reset-btn"
+        :class="{ 'is-zoomed': zoomLevel > MIN_ZOOM }"
+      >
+        {{ Math.round(zoomLevel * 100) }}%
+      </button>
+
+      <button
+        @click="zoomIn"
+        :disabled="zoomLevel >= MAX_ZOOM"
+        title="Zoom In (+)"
+        class="control-btn"
+      >
+        <IconZoomIn />
+      </button>
+
+      <div class="divider"></div>
       
       <button @click="toggleMusic" :title="isMusicPlaying ? 'Mute Music' : 'Play Music'" class="control-btn music-btn" :class="{ 'music-on': isMusicPlaying }">
         <IconVolume2 v-if="isMusicPlaying" />
@@ -127,7 +191,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, shallowRef, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, shallowRef, nextTick } from 'vue'
 import { 
   ArrowLeftToLine as IconFirst,
   ChevronLeft as IconPrev,
@@ -138,7 +202,9 @@ import {
   Maximize as IconMaximize,
   Minimize as IconMinimize,
   Volume2 as IconVolume2,
-  VolumeX as IconVolumeX
+  VolumeX as IconVolumeX,
+  ZoomIn as IconZoomIn,
+  ZoomOut as IconZoomOut
 } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -193,6 +259,7 @@ const fetchBookData = async () => {
 }
 
 const bookRef = ref(null)
+const bookContainerRef = ref(null)
 const wrapperRef = ref(null)
 const audioRef = ref(null)
 const pageFlipInstance = shallowRef(null)
@@ -202,6 +269,34 @@ const isAutoPlaying = ref(false)
 const isMusicPlaying = ref(false)
 const bookTransform = ref('translateX(0)')
 let autoPlayInterval = null
+
+// Auto-hide controls state
+const CONTROLS_HIDE_DELAY = 2500
+const controlsVisible = ref(true)
+const isControlsHovered = ref(false)
+let controlsHideTimer = null
+
+// Zoom & Pan state
+const MIN_ZOOM = 1
+const MAX_ZOOM = 4
+const ZOOM_STEP = 0.25
+
+const zoomLevel = ref(1)
+const panX = ref(0)
+const panY = ref(0)
+const isPanning = ref(false)
+const isPinching = ref(false)
+
+let panStartX = 0
+let panStartY = 0
+let panOriginX = 0
+let panOriginY = 0
+let pinchStartDistance = 0
+let pinchStartZoom = 1
+
+const zoomTransform = computed(() => {
+  return `translate3d(${panX.value}px, ${panY.value}px, 0) scale(${zoomLevel.value})`
+})
 
 onMounted(async () => {
   // Fetch pages dynamically from the client side
@@ -219,10 +314,13 @@ onMounted(async () => {
     height: 793,
     size: 'stretch',
     minWidth: 300,
-    maxWidth: 1122,
+    maxWidth: 2200,
     minHeight: 212,
-    maxHeight: 793,
+    maxHeight: 1555,
+    drawShadow: true,
     maxShadowOpacity: 0.5,
+    flippingTime: 900,
+    showPageCorners: true,
     showCover: true,
     mobileScrollSupport: true,
     usePortrait: true // Switch to single page mode on portrait devices
@@ -231,10 +329,13 @@ onMounted(async () => {
   // Load pages from DOM
   const pages = bookRef.value.querySelectorAll('.page')
   pageFlipInstance.value.loadFromHTML(pages)
+  fitBookToContainer()
 
   // Listen for flip and state events to handle centering and query params
   pageFlipInstance.value.on('flip', (e) => {
     updateCentering(e.data)
+    clampPan()
+    preloadAdjacentPages(e.data)
     
     // Update query params to keep in sync
     const currentPage = e.data + 1
@@ -242,7 +343,9 @@ onMounted(async () => {
   })
 
   pageFlipInstance.value.on('changeOrientation', () => {
+    fitBookToContainer()
     updateCentering(pageFlipInstance.value.getCurrentPageIndex())
+    clampPan()
   })
 
   // Initialize from query param if it exists
@@ -252,16 +355,84 @@ onMounted(async () => {
     if (targetIndex < pageFlipInstance.value.getPageCount()) {
       pageFlipInstance.value.turnToPage(targetIndex)
       updateCentering(targetIndex)
+      preloadAdjacentPages(targetIndex)
     } else {
       updateCentering(0)
+      preloadAdjacentPages(0)
     }
   } else {
     // Initial centering
     setTimeout(() => {
+      fitBookToContainer()
       updateCentering(0)
+      preloadAdjacentPages(0)
     }, 100)
   }
 })
+
+const preloadAdjacentPages = (pageIndex) => {
+  if (!bookRef.value) return
+  const imgs = bookRef.value.querySelectorAll('.page img.page-image')
+  const start = Math.max(0, pageIndex - 2)
+  const end = Math.min(imgs.length - 1, pageIndex + 5)
+  for (let i = start; i <= end; i++) {
+    imgs[i].loading = 'eager'
+  }
+}
+
+const fitBookToContainer = () => {
+  if (!bookContainerRef.value || !bookRef.value || !pageFlipInstance.value) return
+  const rect = bookContainerRef.value.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return
+
+  const availW = Math.max(300, rect.width - 16)
+  const availH = Math.max(212, rect.height - 16)
+  const isPortrait = pageFlipInstance.value.getOrientation() === 'portrait'
+  const ratio = isPortrait ? (1122 / 793) : ((2 * 1122) / 793)
+  const targetW = Math.min(availW, availH * ratio)
+  const clampedW = !isPortrait && availW >= 600 ? Math.max(600, targetW) : targetW
+
+  bookRef.value.style.maxWidth = `${Math.floor(clampedW)}px`
+  pageFlipInstance.value.getUI()?.update()
+}
+
+const handleResize = () => {
+  fitBookToContainer()
+  clampPan()
+}
+
+const clearControlsHideTimer = () => {
+  if (controlsHideTimer) {
+    clearTimeout(controlsHideTimer)
+    controlsHideTimer = null
+  }
+}
+
+const scheduleControlsHide = () => {
+  clearControlsHideTimer()
+  if (isControlsHovered.value) return
+  controlsHideTimer = setTimeout(() => {
+    if (!isControlsHovered.value) {
+      controlsVisible.value = false
+    }
+  }, CONTROLS_HIDE_DELAY)
+}
+
+const showControlsTemporarily = () => {
+  controlsVisible.value = true
+  scheduleControlsHide()
+}
+
+const handleControlsMouseEnter = () => {
+  isControlsHovered.value = true
+  controlsVisible.value = true
+  clearControlsHideTimer()
+}
+
+const handleControlsMouseLeave = () => {
+  isControlsHovered.value = false
+  scheduleControlsHide()
+}
 
 const updateCentering = (pageIndex) => {
   if (!pageFlipInstance.value) return
@@ -288,10 +459,258 @@ const updateCentering = (pageIndex) => {
 
 onBeforeUnmount(() => {
   stopAutoPlay()
+  clearControlsHideTimer()
+  stopWindowPanListeners()
+  window.removeEventListener('resize', handleResize)
+  window.removeEventListener('keydown', handleKeyDown)
+  document.removeEventListener('fullscreenchange', handleFullscreenChange)
   if (pageFlipInstance.value) {
     pageFlipInstance.value.destroy()
   }
 })
+
+// Zoom & Pan helpers
+const getPanBounds = (scale = zoomLevel.value) => {
+  if (!bookContainerRef.value || scale <= MIN_ZOOM) {
+    return { maxX: 0, maxY: 0 }
+  }
+
+  const containerRect = bookContainerRef.value.getBoundingClientRect()
+  let contentWidth = bookRef.value ? bookRef.value.offsetWidth : containerRect.width
+  let contentHeight = bookRef.value ? bookRef.value.offsetHeight : containerRect.height
+
+  if (pageFlipInstance.value) {
+    const rect = pageFlipInstance.value.getBoundsRect()
+    const orientation = pageFlipInstance.value.getOrientation()
+    const pageIndex = pageFlipInstance.value.getCurrentPageIndex()
+    const total = pageFlipInstance.value.getPageCount()
+    const isSingleCover = orientation === 'portrait' || pageIndex === 0 || pageIndex >= total - 1
+    contentWidth = isSingleCover ? rect.pageWidth : rect.width
+    contentHeight = rect.height
+  }
+
+  const maxX = Math.abs(contentWidth * scale - containerRect.width) / 2 + 24
+  const maxY = Math.abs(contentHeight * scale - containerRect.height) / 2 + 24
+  return { maxX, maxY }
+}
+
+const clampValue = (val, min, max) => Math.min(max, Math.max(min, val))
+
+const clampPan = () => {
+  if (zoomLevel.value <= MIN_ZOOM) {
+    panX.value = 0
+    panY.value = 0
+    return
+  }
+  const { maxX, maxY } = getPanBounds(zoomLevel.value)
+  panX.value = clampValue(panX.value, -maxX, maxX)
+  panY.value = clampValue(panY.value, -maxY, maxY)
+}
+
+const applyZoom = (targetZoom, focalClientX = null, focalClientY = null) => {
+  const newZoom = clampValue(Math.round(targetZoom * 100) / 100, MIN_ZOOM, MAX_ZOOM)
+  const oldZoom = zoomLevel.value
+
+  if (newZoom <= MIN_ZOOM) {
+    zoomLevel.value = MIN_ZOOM
+    panX.value = 0
+    panY.value = 0
+    return
+  }
+
+  if (focalClientX !== null && focalClientY !== null && bookContainerRef.value) {
+    const rect = bookContainerRef.value.getBoundingClientRect()
+    const relX = focalClientX - (rect.left + rect.width / 2)
+    const relY = focalClientY - (rect.top + rect.height / 2)
+    const ratio = newZoom / oldZoom
+    panX.value = relX - (relX - panX.value) * ratio
+    panY.value = relY - (relY - panY.value) * ratio
+  } else {
+    const ratio = newZoom / oldZoom
+    panX.value = panX.value * ratio
+    panY.value = panY.value * ratio
+  }
+
+  zoomLevel.value = newZoom
+  clampPan()
+}
+
+const zoomIn = () => {
+  applyZoom(zoomLevel.value + ZOOM_STEP)
+}
+
+const zoomOut = () => {
+  applyZoom(zoomLevel.value - ZOOM_STEP)
+}
+
+const resetZoom = () => {
+  zoomLevel.value = MIN_ZOOM
+  panX.value = 0
+  panY.value = 0
+  isPanning.value = false
+  isPinching.value = false
+}
+
+const handleWheel = (e) => {
+  const delta = e.deltaY < 0 ? 0.15 : -0.15
+  applyZoom(zoomLevel.value + delta, e.clientX, e.clientY)
+}
+
+const handleDoubleClick = () => {
+  if (zoomLevel.value > MIN_ZOOM) {
+    resetZoom()
+  }
+}
+
+const onWindowMouseMove = (e) => {
+  if (!isPanning.value) return
+  panX.value = panOriginX + (e.clientX - panStartX)
+  panY.value = panOriginY + (e.clientY - panStartY)
+  clampPan()
+}
+
+const onWindowMouseUp = () => {
+  isPanning.value = false
+  stopWindowPanListeners()
+}
+
+const stopWindowPanListeners = () => {
+  window.removeEventListener('mousemove', onWindowMouseMove, true)
+  window.removeEventListener('mouseup', onWindowMouseUp, true)
+  window.removeEventListener('blur', onWindowMouseUp)
+}
+
+const handleMouseDownCapture = (e) => {
+  if (zoomLevel.value <= MIN_ZOOM) return
+  e.stopPropagation()
+  e.preventDefault()
+  if (e.button !== 0) return
+  isPanning.value = true
+  panStartX = e.clientX
+  panStartY = e.clientY
+  panOriginX = panX.value
+  panOriginY = panY.value
+  window.addEventListener('mousemove', onWindowMouseMove, true)
+  window.addEventListener('mouseup', onWindowMouseUp, true)
+  window.addEventListener('blur', onWindowMouseUp)
+}
+
+const handleMouseMoveCapture = (e) => {
+  if (zoomLevel.value <= MIN_ZOOM) return
+  e.stopPropagation()
+}
+
+const handleMouseUpCapture = (e) => {
+  if (zoomLevel.value <= MIN_ZOOM) return
+  e.stopPropagation()
+}
+
+const getTouchDistance = (touches) => {
+  const dx = touches[0].clientX - touches[1].clientX
+  const dy = touches[0].clientY - touches[1].clientY
+  return Math.hypot(dx, dy)
+}
+
+const getTouchMidpoint = (touches) => {
+  return {
+    x: (touches[0].clientX + touches[1].clientX) / 2,
+    y: (touches[0].clientY + touches[1].clientY) / 2
+  }
+}
+
+const cancelPageFlipTouch = () => {
+  if (!pageFlipInstance.value) return
+  pageFlipInstance.value.isUserTouch = false
+  pageFlipInstance.value.isUserMove = false
+  const ui = pageFlipInstance.value.getUI?.()
+  if (ui && 'touchPoint' in ui) {
+    ui.touchPoint = null
+  }
+}
+
+const handleTouchStartCapture = (e) => {
+  if (e.touches.length === 2) {
+    e.stopPropagation()
+    e.preventDefault()
+    cancelPageFlipTouch()
+    isPinching.value = true
+    isPanning.value = false
+    pinchStartDistance = getTouchDistance(e.touches)
+    pinchStartZoom = zoomLevel.value
+    return
+  }
+
+  if (zoomLevel.value > MIN_ZOOM && e.touches.length === 1) {
+    e.stopPropagation()
+    e.preventDefault()
+    isPanning.value = true
+    panStartX = e.touches[0].clientX
+    panStartY = e.touches[0].clientY
+    panOriginX = panX.value
+    panOriginY = panY.value
+  }
+}
+
+const handleTouchMoveCapture = (e) => {
+  if (isPinching.value && e.touches.length === 2) {
+    e.stopPropagation()
+    e.preventDefault()
+    const currentDistance = getTouchDistance(e.touches)
+    if (pinchStartDistance > 0) {
+      const midpoint = getTouchMidpoint(e.touches)
+      const targetZoom = pinchStartZoom * (currentDistance / pinchStartDistance)
+      applyZoom(targetZoom, midpoint.x, midpoint.y)
+    }
+    return
+  }
+
+  if (zoomLevel.value > MIN_ZOOM && isPanning.value && e.touches.length === 1) {
+    e.stopPropagation()
+    e.preventDefault()
+    panX.value = panOriginX + (e.touches[0].clientX - panStartX)
+    panY.value = panOriginY + (e.touches[0].clientY - panStartY)
+    clampPan()
+  }
+}
+
+const handleTouchEndCapture = (e) => {
+  if (isPinching.value) {
+    e.stopPropagation()
+    if (e.touches.length < 2) {
+      isPinching.value = false
+      if (e.touches.length === 1 && zoomLevel.value > MIN_ZOOM) {
+        isPanning.value = true
+        panStartX = e.touches[0].clientX
+        panStartY = e.touches[0].clientY
+        panOriginX = panX.value
+        panOriginY = panY.value
+      }
+    }
+    return
+  }
+
+  if (zoomLevel.value > MIN_ZOOM) {
+    e.stopPropagation()
+    if (e.touches.length === 0) {
+      isPanning.value = false
+    }
+  }
+}
+
+const handleKeyDown = (e) => {
+  if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+  showControlsTemporarily()
+  if (e.key === '+' || e.key === '=') {
+    e.preventDefault()
+    zoomIn()
+  } else if (e.key === '-' || e.key === '_') {
+    e.preventDefault()
+    zoomOut()
+  } else if (e.key === '0') {
+    e.preventDefault()
+    resetZoom()
+  }
+}
 
 // Control methods
 const goToFirst = () => {
@@ -299,11 +718,11 @@ const goToFirst = () => {
 }
 
 const goToPrev = () => {
-  if (pageFlipInstance.value) pageFlipInstance.value.flipPrev()
+  if (pageFlipInstance.value) pageFlipInstance.value.flipPrev('bottom')
 }
 
 const goToNext = () => {
-  if (pageFlipInstance.value) pageFlipInstance.value.flipNext()
+  if (pageFlipInstance.value) pageFlipInstance.value.flipNext('bottom')
 }
 
 const goToLast = () => {
@@ -330,7 +749,7 @@ const startAutoPlay = () => {
       if (current >= total - 1) {
         pageFlipInstance.value.flip(0)
       } else {
-        pageFlipInstance.value.flipNext()
+        pageFlipInstance.value.flipNext('bottom')
       }
     }
   }, 3000)
@@ -373,25 +792,36 @@ const toggleMaximize = () => {
   }
 }
 
-onMounted(() => {
-  document.addEventListener('fullscreenchange', () => {
-    isMaximized.value = !!document.fullscreenElement
+const handleFullscreenChange = () => {
+  isMaximized.value = !!document.fullscreenElement
+  nextTick(() => {
+    fitBookToContainer()
+    clampPan()
   })
+}
+
+onMounted(() => {
+  document.addEventListener('fullscreenchange', handleFullscreenChange)
+  window.addEventListener('resize', handleResize)
+  window.addEventListener('keydown', handleKeyDown)
+  scheduleControlsHide()
 })
 </script>
 
 <style scoped>
 .flipbook-wrapper {
   position: relative;
-  width: 95vw;
-  height: 90dvh;
-  max-width: 1400px;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   background: var(--bg-color);
-  padding: 10px 0 20px 0; /* Top padding, no left/right, 20px bottom */
+  background-image: var(--bg-gradient);
+  padding: 0;
   box-sizing: border-box;
+  overflow: hidden;
 }
 
 .flipbook-wrapper.maximized {
@@ -419,18 +849,55 @@ onMounted(() => {
 
 .book-container {
   width: 100%;
+  height: 100%;
   flex-grow: 1;
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 10px;
+  padding: 8px;
   min-height: 0; /* Ensures flex container can shrink if controls wrap */
+  position: relative;
+}
+
+.book-container.is-zoomed {
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.book-container.is-zoomed.is-panning {
+  cursor: grabbing;
+}
+
+.book-container.is-zoomed :deep(*) {
+  cursor: inherit !important;
+  -webkit-user-drag: none;
+}
+
+.book-zoom-layer {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  transform-origin: center center;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.book-zoom-layer.no-transition {
+  transition: none;
 }
 
 #flipbook {
   /* Removed box-shadow here to prevent empty 2-page outline when closed */
   transition: transform 0.6s cubic-bezier(0.645, 0.045, 0.355, 1);
-  touch-action: pan-y pinch-zoom; /* Prevent browser swipe-to-go-back but allow pinch zoom */
+  touch-action: pan-y; /* Prevent browser swipe-to-go-back; pinch-zoom is handled cleanly by the zoom layer */
+}
+
+.book-container.is-zoomed #flipbook {
+  touch-action: none;
 }
 
 .page {
@@ -530,33 +997,48 @@ img.page-image:-moz-loading {
 }
 
 .controls-container {
-  /* Removed absolute positioning so it sits safely below the book */
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 15px;
-  padding: 12px 24px;
-  border-radius: 50px;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
   z-index: 100;
   max-width: calc(100vw - 16px); /* Ensures at least 8px space from window edges */
-  margin-top: 10px;
   background: var(--control-bg);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--control-border);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+  box-shadow: 0 6px 24px 0 rgba(0, 0, 0, 0.24);
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.controls-container.controls-hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(14px);
+  pointer-events: none;
 }
 
 .control-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   color: var(--text-color);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.control-btn :deep(svg) {
+  width: 15px;
+  height: 15px;
 }
 
 .control-btn:hover {
@@ -564,12 +1046,57 @@ img.page-image:-moz-loading {
   color: var(--accent-color);
 }
 
+.control-btn:disabled,
+.zoom-reset-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.control-btn:disabled:hover,
+.zoom-reset-btn:disabled:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-color);
+  opacity: 0.35;
+  transform: none;
+}
+
+.zoom-reset-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 14px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-color);
+  background: rgba(255, 255, 255, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-reset-btn:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--accent-color);
+}
+
+.zoom-reset-btn.is-zoomed {
+  color: var(--accent-color);
+  background: rgba(197, 131, 142, 0.18);
+}
+
 .play-btn {
-  width: 48px;
-  height: 48px;
+  width: 34px;
+  height: 34px;
   background: var(--accent-color);
   color: white;
-  box-shadow: 0 4px 15px rgba(59, 130, 246, 0.4);
+  box-shadow: 0 3px 10px rgba(59, 130, 246, 0.35);
+}
+
+.play-btn :deep(svg) {
+  width: 16px;
+  height: 16px;
 }
 
 .play-btn:hover {
@@ -592,7 +1119,7 @@ img.page-image:-moz-loading {
 
 .divider {
   width: 1px;
-  height: 24px;
+  height: 16px;
   background: var(--control-border);
 }
 
@@ -604,18 +1131,34 @@ img.page-image:-moz-loading {
   
   .controls-container {
     bottom: 10px;
-    padding: 10px 15px;
-    gap: 8px;
+    padding: 5px 10px;
+    gap: 5px;
   }
   
   .control-btn {
-    width: 36px;
-    height: 36px;
+    width: 28px;
+    height: 28px;
+  }
+
+  .control-btn :deep(svg) {
+    width: 14px;
+    height: 14px;
+  }
+
+  .zoom-reset-btn {
+    min-width: 36px;
+    height: 26px;
+    font-size: 0.68rem;
   }
   
   .play-btn {
-    width: 42px;
-    height: 42px;
+    width: 32px;
+    height: 32px;
+  }
+
+  .play-btn :deep(svg) {
+    width: 15px;
+    height: 15px;
   }
 }
 </style>
