@@ -35,7 +35,7 @@
         :class="{ 'no-transition': isPanning || isPinching }"
         :style="{ transform: zoomTransform }"
       >
-        <div id="flipbook" ref="bookRef" :style="{ transform: bookTransform }">
+        <div id="flipbook" ref="bookRef" :class="{ 'book-open': isBookOpen }" :style="{ transform: bookTransform }">
         <!-- Front Cover Outer -->
         <div class="page" data-density="hard">
           <div class="page-content">
@@ -282,6 +282,7 @@ const pageFlipInstance = shallowRef(null)
 const isMaximized = ref(false)
 const isAutoPlaying = ref(false)
 const isMusicPlaying = ref(false)
+const isBookOpen = ref(false)
 const bookTransform = ref('translateX(0)')
 let autoPlayInterval = null
 
@@ -462,8 +463,8 @@ const fitBookToContainer = () => {
   const rect = bookContainerRef.value.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return
 
-  const availW = Math.max(300, rect.width - 16)
-  const availH = Math.max(212, rect.height - 16)
+  const availW = Math.max(300, rect.width - 24)
+  const availH = Math.max(212, rect.height - 24)
   const isPortrait = pageFlipInstance.value.getOrientation() === 'portrait'
   const ratio = isPortrait ? (1122 / 793) : ((2 * 1122) / 793)
   const targetW = Math.min(availW, availH * ratio)
@@ -516,6 +517,7 @@ const updateCentering = (pageIndex) => {
   
   const orientation = pageFlipInstance.value.getOrientation()
   if (orientation === 'portrait') {
+    isBookOpen.value = false
     bookTransform.value = 'translateX(0)'
     return
   }
@@ -524,12 +526,15 @@ const updateCentering = (pageIndex) => {
   
   if (pageIndex === 0) {
     // Front cover is on the right side of the spread. Shift left to center it.
+    isBookOpen.value = false
     bookTransform.value = 'translateX(-25%)'
   } else if (pageIndex >= total - 1) {
     // Back cover is on the left side of the spread. Shift right to center it.
+    isBookOpen.value = false
     bookTransform.value = 'translateX(25%)'
   } else {
     // Book is open (middle pages). Center the whole spread.
+    isBookOpen.value = true
     bookTransform.value = 'translateX(0)'
   }
 }
@@ -938,7 +943,7 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 8px;
+  padding: 12px;
   min-height: 0; /* Ensures flex container can shrink if controls wrap */
   position: relative;
 }
@@ -975,9 +980,64 @@ onMounted(() => {
 }
 
 #flipbook {
-  /* Removed box-shadow here to prevent empty 2-page outline when closed */
+  position: relative;
   transition: transform 0.6s cubic-bezier(0.645, 0.045, 0.355, 1);
   touch-action: pan-y; /* Prevent browser swipe-to-go-back; pinch-zoom is handled cleanly by the zoom layer */
+}
+
+/* Hardcover outer book border when open */
+#flipbook::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #dcc9cc 0%, #c4acb0 50%, #dcc9cc 100%);
+  border: 1.5px solid rgba(115, 78, 84, 0.45);
+  box-shadow:
+    0 16px 40px rgba(45, 24, 28, 0.26),
+    0 4px 12px rgba(45, 24, 28, 0.14),
+    inset 0 1px 1px rgba(255, 255, 255, 0.6);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+#flipbook.book-open::before {
+  opacity: 1;
+}
+
+/* Realistic middle spine crease and gutter shadow when the book is open */
+#flipbook::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 9%;
+  min-width: 36px;
+  max-width: 90px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(25, 14, 16, 0.06) 22%,
+    rgba(25, 14, 16, 0.16) 42%,
+    rgba(15, 8, 10, 0.34) 49.2%,
+    rgba(10, 5, 6, 0.45) 50%,
+    rgba(255, 255, 255, 0.14) 51.2%,
+    rgba(25, 14, 16, 0.15) 58%,
+    rgba(25, 14, 16, 0.05) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+#flipbook.book-open::after {
+  opacity: 1;
 }
 
 .book-container.is-zoomed #flipbook {
@@ -986,7 +1046,7 @@ onMounted(() => {
 
 .page {
   background-color: #fafafa;
-  border: solid 1px hsl(0, 0%, 88%);
+  border: solid 1px rgba(115, 78, 84, 0.24);
   overflow: hidden;
   /* Placeholder for empty images */
   display: flex;
@@ -994,13 +1054,17 @@ onMounted(() => {
   align-items: center;
   color: #ccc;
   font-size: 2rem;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 6px 18px rgba(45, 24, 28, 0.16);
 }
 
 /* Specific styles for hard covers */
 .page[data-density="hard"] {
-  background-color: #f0f0f0;
-  border: solid 2px #ddd;
+  background-color: #f4eef0;
+  border: solid 3px #d2bec2;
+  outline: 1px solid rgba(115, 78, 84, 0.38);
+  box-shadow:
+    0 14px 32px rgba(45, 24, 28, 0.24),
+    0 4px 10px rgba(45, 24, 28, 0.14);
 }
 
 .page-content {
