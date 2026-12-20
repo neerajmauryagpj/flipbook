@@ -15,7 +15,7 @@ export default defineNuxtConfig({
     head: {
       title: 'Neeraj weds Anamika ❤️',
       link: [
-        { rel: 'icon', type: 'image/svg+xml', href: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💖</text></svg>" },
+        { rel: 'icon', type: 'image/png', sizes: '64x64', href: '/flipbook/icons/favicon-64.png' },
         { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/flipbook/icons/icon-192.png' },
         { rel: 'apple-touch-icon', sizes: '180x180', href: '/flipbook/icons/apple-touch-icon.png' },
         { rel: 'manifest', href: '/flipbook/manifest.webmanifest' }

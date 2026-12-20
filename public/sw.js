@@ -1,10 +1,11 @@
-const APP_CACHE = 'flipbook-shell-v2'
+const APP_CACHE = 'flipbook-shell-v3'
 const MEDIA_CACHE = 'flipbook-media-v1'
 
 const SHELL_PATHS = [
   './',
   './manifest.webmanifest',
   './api/book-data.json',
+  './icons/favicon-64.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png'
