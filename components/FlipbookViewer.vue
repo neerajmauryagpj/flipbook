@@ -201,6 +201,25 @@
         <IconMinimize v-if="isMaximized" />
         <IconMaximize v-else />
       </button>
+
+      <template v-if="canInstallApp">
+        <div class="divider"></div>
+        <button
+          @click="handleInstallApp"
+          title="Install App on Phone"
+          class="control-btn install-btn"
+        >
+          <IconInstall />
+        </button>
+      </template>
+    </div>
+
+    <!-- iOS Add to Home Screen Tip -->
+    <div v-if="showIOSInstallTip" class="ios-install-tip glass-panel" @click.stop>
+      <span>Tap <strong>Share</strong> then <strong>Add to Home Screen</strong> to install.</span>
+      <button @click="showIOSInstallTip = false" class="ios-tip-close" title="Close">
+        <IconClose />
+      </button>
     </div>
   </div>
 </template>
@@ -219,7 +238,9 @@ import {
   Volume2 as IconVolume2,
   VolumeX as IconVolumeX,
   ZoomIn as IconZoomIn,
-  ZoomOut as IconZoomOut
+  ZoomOut as IconZoomOut,
+  Download as IconInstall,
+  X as IconClose
 } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -291,6 +312,13 @@ const CONTROLS_HIDE_DELAY = 2500
 const controlsVisible = ref(true)
 const isControlsHovered = ref(false)
 let controlsHideTimer = null
+
+// PWA Install state
+const deferredInstallPrompt = shallowRef(null)
+const isAppInstalled = ref(false)
+const isIOSDevice = ref(false)
+const showIOSInstallTip = ref(false)
+const canInstallApp = computed(() => !isAppInstalled.value && (Boolean(deferredInstallPrompt.value) || isIOSDevice.value))
 
 // Zoom & Pan state
 const MIN_ZOOM = 1
@@ -546,6 +574,8 @@ onBeforeUnmount(() => {
   stopWindowPanListeners()
   window.removeEventListener('resize', handleResize)
   window.removeEventListener('keydown', handleKeyDown)
+  window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt)
+  window.removeEventListener('appinstalled', handleAppInstalled)
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
   if (pageFlipInstance.value) {
     pageFlipInstance.value.destroy()
@@ -889,7 +919,44 @@ const handleFullscreenChange = () => {
   })
 }
 
+const handleBeforeInstallPrompt = (e) => {
+  e.preventDefault()
+  deferredInstallPrompt.value = e
+}
+
+const handleAppInstalled = () => {
+  isAppInstalled.value = true
+  deferredInstallPrompt.value = null
+  showIOSInstallTip.value = false
+}
+
+const handleInstallApp = async () => {
+  if (deferredInstallPrompt.value) {
+    deferredInstallPrompt.value.prompt()
+    try {
+      await deferredInstallPrompt.value.userChoice
+    } catch {
+      // Ignore userChoice rejection
+    }
+    deferredInstallPrompt.value = null
+    return
+  }
+
+  if (isIOSDevice.value) {
+    showIOSInstallTip.value = !showIOSInstallTip.value
+  }
+}
+
 onMounted(() => {
+  isAppInstalled.value =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true
+  isIOSDevice.value =
+    /iphone|ipad|ipod/i.test(window.navigator.userAgent) ||
+    (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
+
+  window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt)
+  window.addEventListener('appinstalled', handleAppInstalled)
   document.addEventListener('fullscreenchange', handleFullscreenChange)
   window.addEventListener('resize', handleResize)
   window.addEventListener('keydown', handleKeyDown)
@@ -1263,6 +1330,43 @@ img.page-image:-moz-loading {
 
 .music-btn.music-on {
   color: #10b981; /* Green when on */
+}
+
+.install-btn {
+  color: var(--accent-color);
+  background: rgba(197, 131, 142, 0.16);
+}
+
+.ios-install-tip {
+  position: absolute;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 0.78rem;
+  color: var(--text-color);
+  z-index: 110;
+}
+
+.ios-tip-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.ios-tip-close :deep(svg) {
+  width: 13px;
+  height: 13px;
 }
 
 .divider {
