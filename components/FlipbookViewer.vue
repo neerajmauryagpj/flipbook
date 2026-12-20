@@ -9,7 +9,7 @@
     @wheel.capture="showControlsTemporarily"
   >
     <!-- Background Music -->
-    <audio ref="audioRef" :src="`${base}wedding-music.mp3`" loop preload="auto"></audio>
+    <audio ref="audioRef" :src="`${base}wedding-music.mp3`" loop preload="none"></audio>
 
     <div v-if="isLoading" class="loading-state">
       Loading your flipbook...
@@ -41,11 +41,14 @@
           <div class="page-content">
             <img 
               v-if="bookData.covers.frontOuter"
-              :src="bookData.covers.frontOuter" 
+              :src="isPageActivated(0) ? bookData.covers.frontOuter : undefined" 
               alt="Front Cover Outer"
               class="page-image"
-              loading="lazy"
-              @load="(e) => e.target.classList.add('loaded')"
+              :loading="isPageActivated(0) ? 'eager' : 'lazy'"
+              :fetchpriority="isCurrentSpread(0) ? 'high' : 'low'"
+              decoding="async"
+              @load="onImageLoad(0, $event)"
+              @error="onImageError(0)"
             />
             <span v-else>Front Cover</span>
           </div>
@@ -56,11 +59,14 @@
           <div class="page-content">
             <img 
               v-if="bookData.covers.frontInner"
-              :src="bookData.covers.frontInner" 
+              :src="isPageActivated(1) ? bookData.covers.frontInner : undefined" 
               alt="Front Cover Inner"
               class="page-image"
-              loading="lazy"
-              @load="(e) => e.target.classList.add('loaded')"
+              :loading="isPageActivated(1) ? 'eager' : 'lazy'"
+              :fetchpriority="isCurrentSpread(1) ? 'high' : 'low'"
+              decoding="async"
+              @load="onImageLoad(1, $event)"
+              @error="onImageError(1)"
             />
             <span v-else>Inside Front</span>
           </div>
@@ -70,11 +76,14 @@
         <div class="page" data-density="soft" v-for="(pageUrl, idx) in bookData.pages" :key="pageUrl">
           <div class="page-content">
             <img 
-              :src="pageUrl" 
+              :src="isPageActivated(idx + 2) ? pageUrl : undefined" 
               :alt="`Page ${idx + 1}`"
               class="page-image"
-              loading="lazy"
-              @load="(e) => e.target.classList.add('loaded')"
+              :loading="isPageActivated(idx + 2) ? 'eager' : 'lazy'"
+              :fetchpriority="isCurrentSpread(idx + 2) ? 'high' : 'low'"
+              decoding="async"
+              @load="onImageLoad(idx + 2, $event)"
+              @error="onImageError(idx + 2)"
             />
           </div>
         </div>
@@ -84,11 +93,14 @@
           <div class="page-content">
             <img 
               v-if="bookData.covers.backInner"
-              :src="bookData.covers.backInner" 
+              :src="isPageActivated(bookData.pages.length + 2) ? bookData.covers.backInner : undefined" 
               alt="Back Cover Inner"
               class="page-image"
-              loading="lazy"
-              @load="(e) => e.target.classList.add('loaded')"
+              :loading="isPageActivated(bookData.pages.length + 2) ? 'eager' : 'lazy'"
+              :fetchpriority="isCurrentSpread(bookData.pages.length + 2) ? 'high' : 'low'"
+              decoding="async"
+              @load="onImageLoad(bookData.pages.length + 2, $event)"
+              @error="onImageError(bookData.pages.length + 2)"
             />
             <span v-else>Inside Back</span>
           </div>
@@ -99,11 +111,14 @@
           <div class="page-content">
             <img 
               v-if="bookData.covers.backOuter"
-              :src="bookData.covers.backOuter" 
+              :src="isPageActivated(bookData.pages.length + 3) ? bookData.covers.backOuter : undefined" 
               alt="Back Cover Outer"
               class="page-image"
-              loading="lazy"
-              @load="(e) => e.target.classList.add('loaded')"
+              :loading="isPageActivated(bookData.pages.length + 3) ? 'eager' : 'lazy'"
+              :fetchpriority="isCurrentSpread(bookData.pages.length + 3) ? 'high' : 'low'"
+              decoding="async"
+              @load="onImageLoad(bookData.pages.length + 3, $event)"
+              @error="onImageError(bookData.pages.length + 3)"
             />
             <span v-else>Back Cover</span>
           </div>
@@ -298,9 +313,80 @@ const zoomTransform = computed(() => {
   return `translate3d(${panX.value}px, ${panY.value}px, 0) scale(${zoomLevel.value})`
 })
 
+// Lazy loading state (only visible spread loads first, then adjacent pages preload smoothly)
+const activatedPages = ref({})
+const currentPageIndex = ref(0)
+let lookaheadTimer = null
+
+const isPageActivated = (index) => Boolean(activatedPages.value[index])
+
+const isCurrentSpread = (index) => {
+  if (currentPageIndex.value === 0) return index === 0
+  return Math.abs(index - currentPageIndex.value) <= 1
+}
+
+const activatePageIndices = (indices) => {
+  const totalPages = bookData.value.pages.length + 4
+  let changed = false
+  const next = { ...activatedPages.value }
+  for (const idx of indices) {
+    if (idx >= 0 && idx < totalPages && !next[idx]) {
+      next[idx] = true
+      changed = true
+    }
+  }
+  if (changed) {
+    activatedPages.value = next
+  }
+}
+
+const clearLookaheadTimer = () => {
+  if (lookaheadTimer) {
+    clearTimeout(lookaheadTimer)
+    lookaheadTimer = null
+  }
+}
+
+const scheduleLookahead = (pageIndex, delay = 150) => {
+  clearLookaheadTimer()
+  lookaheadTimer = setTimeout(() => {
+    preloadAdjacentPages(pageIndex)
+  }, delay)
+}
+
+const onImageLoad = (index, event) => {
+  if (event?.target) {
+    event.target.classList.add('loaded')
+  }
+  if (isCurrentSpread(index)) {
+    scheduleLookahead(currentPageIndex.value, 60)
+  }
+}
+
+const onImageError = (index) => {
+  if (isCurrentSpread(index)) {
+    scheduleLookahead(currentPageIndex.value, 60)
+  }
+}
+
 onMounted(async () => {
   // Fetch pages dynamically from the client side
   await fetchBookData()
+
+  // Activate only the initial visible page(s) before mounting the book DOM
+  const startPage = parseInt(route.query.page, 10)
+  const totalPages = bookData.value.pages.length + 4
+  const initialIndex = (!isNaN(startPage) && startPage > 0 && startPage - 1 < totalPages)
+    ? startPage - 1
+    : 0
+  currentPageIndex.value = initialIndex
+  if (initialIndex === 0) {
+    activatePageIndices([0])
+  } else {
+    activatePageIndices([initialIndex - 1, initialIndex, initialIndex + 1])
+  }
+  // Safety fallback so lookahead starts even if the cover image takes long or fails
+  scheduleLookahead(initialIndex, 600)
   
   const { PageFlip } = await import('page-flip')
   
@@ -333,9 +419,11 @@ onMounted(async () => {
 
   // Listen for flip and state events to handle centering and query params
   pageFlipInstance.value.on('flip', (e) => {
+    currentPageIndex.value = e.data
+    activatePageIndices([e.data - 1, e.data, e.data + 1])
+    scheduleLookahead(e.data, 120)
     updateCentering(e.data)
     clampPan()
-    preloadAdjacentPages(e.data)
     
     // Update query params to keep in sync
     const currentPage = e.data + 1
@@ -349,35 +437,24 @@ onMounted(async () => {
   })
 
   // Initialize from query param if it exists
-  const startPage = parseInt(route.query.page, 10)
-  if (!isNaN(startPage) && startPage > 0) {
-    const targetIndex = startPage - 1
-    if (targetIndex < pageFlipInstance.value.getPageCount()) {
-      pageFlipInstance.value.turnToPage(targetIndex)
-      updateCentering(targetIndex)
-      preloadAdjacentPages(targetIndex)
-    } else {
-      updateCentering(0)
-      preloadAdjacentPages(0)
-    }
+  if (initialIndex > 0) {
+    pageFlipInstance.value.turnToPage(initialIndex)
+    updateCentering(initialIndex)
   } else {
     // Initial centering
     setTimeout(() => {
       fitBookToContainer()
       updateCentering(0)
-      preloadAdjacentPages(0)
     }, 100)
   }
 })
 
 const preloadAdjacentPages = (pageIndex) => {
-  if (!bookRef.value) return
-  const imgs = bookRef.value.querySelectorAll('.page img.page-image')
-  const start = Math.max(0, pageIndex - 2)
-  const end = Math.min(imgs.length - 1, pageIndex + 5)
-  for (let i = start; i <= end; i++) {
-    imgs[i].loading = 'eager'
+  const indices = []
+  for (let i = pageIndex - 2; i <= pageIndex + 5; i++) {
+    indices.push(i)
   }
+  activatePageIndices(indices)
 }
 
 const fitBookToContainer = () => {
@@ -460,6 +537,7 @@ const updateCentering = (pageIndex) => {
 onBeforeUnmount(() => {
   stopAutoPlay()
   clearControlsHideTimer()
+  clearLookaheadTimer()
   stopWindowPanListeners()
   window.removeEventListener('resize', handleResize)
   window.removeEventListener('keydown', handleKeyDown)
@@ -718,11 +796,17 @@ const goToFirst = () => {
 }
 
 const goToPrev = () => {
-  if (pageFlipInstance.value) pageFlipInstance.value.flipPrev('bottom')
+  if (pageFlipInstance.value) {
+    preloadAdjacentPages(Math.max(0, currentPageIndex.value - 2))
+    pageFlipInstance.value.flipPrev('bottom')
+  }
 }
 
 const goToNext = () => {
-  if (pageFlipInstance.value) pageFlipInstance.value.flipNext('bottom')
+  if (pageFlipInstance.value) {
+    preloadAdjacentPages(currentPageIndex.value + 2)
+    pageFlipInstance.value.flipNext('bottom')
+  }
 }
 
 const goToLast = () => {
